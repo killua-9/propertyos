@@ -49,6 +49,18 @@ The demo logins all use the password `demo1234`:
 - `owner@demo.na`: owner of Unit 3
 - `tenant@demo.na`: tenant in Flat 2, Ludwigsdorf
 
+## Hosted demo (Render, free)
+
+`render.yaml` sets up a free web service and a free PostgreSQL database on Render. Open
+https://render.com/deploy?repo=https://github.com/killua-9/propertyos, sign in with GitHub and click **Deploy Blueprint**. On the first start the database is migrated and loaded with the demo data. Later restarts keep existing data.
+
+Limits of the free plan:
+- The app sleeps after 15 minutes without visitors, and the first visit afterwards takes about a minute.
+- The free database expires after 30 days unless it's upgraded.
+- Uploaded documents are lost when the service restarts.
+
+The AI copilot gives fixed answers until `ANTHROPIC_API_KEY` is set.
+
 ## Checks
 
 ```bash

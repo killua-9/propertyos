@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "db:migrate": "prisma migrate dev",
-    "db:seed": "tsx prisma/seed.ts"
+    "db:seed": "tsx prisma/seed.ts",
+    "demo:seed": "tsx scripts/seed-if-empty.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.15.0",
