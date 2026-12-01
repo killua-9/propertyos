@@ -21,7 +21,7 @@ export function PageHeader({ title, subtitle, actions }: { title: string; subtit
 
 export function Card({ title, children, className, actions }: { title?: string; children: React.ReactNode; className?: string; actions?: React.ReactNode }) {
   return (
-    <section className={cn("rounded-xl border border-neutral-200 bg-white p-5 shadow-sm", className)}>
+    <section className={cn("min-w-0 rounded-xl border border-neutral-200 bg-white p-4 shadow-sm sm:p-5", className)}>
       {(title || actions) && (
         <div className="mb-4 flex items-center justify-between gap-2">
           {title && <h2 className="text-sm font-semibold uppercase tracking-wide text-neutral-500">{title}</h2>}
