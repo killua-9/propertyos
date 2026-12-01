@@ -2,6 +2,7 @@
 // Read-only by design: the model only receives a JSON snapshot and returns text. It has no tools,
 // so it cannot write to the database. Without ANTHROPIC_API_KEY a rule-based fallback answers the
 // common questions (arrears, balances, pending invoices, overdue compliance, letters).
+import { aiAvailable, chat } from "./ai";
 import { formatNAD } from "./money";
 import { portfolioSnapshot, type PortfolioSnapshot, type SnapshotProperty, type SnapshotUnit } from "./portfolio-snapshot";
 
@@ -255,9 +256,6 @@ Aging buckets: d30 means 30-59 days old, d60 means 60-89, d90 means 90-119, d120
 You are read-only: you cannot change records, send messages or post transactions. When asked to draft a letter or message, write it for staff to review and send themselves, in a friendly, respectful tone, including the payment reference and bank details from the snapshot.
 When referring to Namibian law (Sectional Titles Act 2 of 2009, Rules GN 224/2014, Rent Ordinance), keep it general and add "confirm with a lawyer".`;
 
-// Models that accept server-side refusal fallbacks ("default" routing).
-const FALLBACK_MODELS = new Set(["claude-sonnet-5-5", "claude-opus-5-5", "claude-opus-5", "claude-fable-5-1", "claude-fable-5-2"]);
-
 /** Keep only well-formed, recent turns from client-supplied history. */
 export function sanitizeHistory(raw: unknown): CopilotTurn[] {
   if (!Array.isArray(raw)) return [];
@@ -270,35 +268,16 @@ export function sanitizeHistory(raw: unknown): CopilotTurn[] {
   return turns;
 }
 
-async function callClaude(question: string, history: CopilotTurn[], context: unknown, apiKey: string): Promise<string> {
-  const model = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
-  const body: Record<string, unknown> = {
-    model,
-    max_tokens: 4000,
-    system: [
-      { type: "text", text: SYSTEM_PROMPT },
-      { type: "text", text: `Portfolio snapshot (JSON):\n${JSON.stringify(context)}`, cache_control: { type: "ephemeral" } },
-    ],
+async function callClaude(question: string, history: CopilotTurn[], context: unknown): Promise<string> {
+  const r = await chat({
+    system: [{ text: SYSTEM_PROMPT }, { text: `Portfolio snapshot (JSON):\n${JSON.stringify(context)}`, cache: true }],
     messages: [...history, { role: "user", content: question }],
-  };
-  const headers: Record<string, string> = { "content-type": "application/json", "x-api-key": apiKey, "anthropic-version": "2023-06-01" };
-  if (FALLBACK_MODELS.has(model)) {
-    headers["anthropic-beta"] = "server-side-fallback-2026-07-01";
-    body.fallbacks = "default";
-  }
-  const res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000) });
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new Error(`Anthropic API error ${res.status}: ${text.slice(0, 200)}`);
-  }
-  const data = (await res.json()) as { stop_reason?: string; content?: { type: string; text?: string }[] };
-  if (data.stop_reason === "refusal") return "The AI declined to answer this question. Try rephrasing it.";
-  const text = (data.content ?? [])
-    .filter((b) => b.type === "text" && b.text)
-    .map((b) => b.text)
-    .join("\n")
-    .trim();
-  return text || "The AI returned an empty answer. Please try again.";
+    maxTokens: 4000,
+    effort: "low",
+  });
+  if (r.ok) return r.text;
+  if (r.reason === "refused") return "The AI declined to answer this question. Try rephrasing it.";
+  throw new Error(r.detail ?? r.reason);
 }
 
 /** Answer a staff question about their organisation's portfolio. Read-only. */
@@ -306,12 +285,11 @@ export async function askCopilot(args: { orgId: string; orgName: string; questio
   const question = args.question.trim().slice(0, 2000);
   if (!question) return { answer: "Please type a question.", mode: "fallback" };
   const snap = await portfolioSnapshot(args.orgId);
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) {
+  if (!aiAvailable()) {
     return { answer: fallbackAnswer(question, snap), mode: "fallback", note: "Basic mode: full AI answers need an ANTHROPIC_API_KEY on the server." };
   }
   try {
-    const answer = await callClaude(question, args.history ?? [], buildContext(snap, args.orgName), key);
+    const answer = await callClaude(question, args.history ?? [], buildContext(snap, args.orgName));
     return { answer, mode: "ai" };
   } catch (e) {
     console.error("[copilot] AI call failed, using fallback:", e instanceof Error ? e.message : e);

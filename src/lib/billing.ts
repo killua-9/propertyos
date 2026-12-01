@@ -15,7 +15,7 @@ function periodDate(period: string, day = 1) {
 
 function monthEnd(period: string) {
   const [y, m] = period.split("-").map(Number);
-  return new Date(Date.UTC(y, m, 0, 23, 59, 59));
+  return new Date(Date.UTC(y, m, 0, 12, 0, 0)); // noon UTC so it shows as month-end in Windhoek time
 }
 
 /** Financial-year label (year it ends) for a date, given the year-end month. */
