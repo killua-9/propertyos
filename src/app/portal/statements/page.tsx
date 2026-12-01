@@ -39,7 +39,7 @@ export default async function StatementsPage({ searchParams }: { searchParams: P
 
   const from = parseDate(sp.from);
   const to = parseDate(sp.to, true);
-  const stmt = await unitStatement(unit.unitId, from, to);
+  const stmt = await unitStatement(unit.unitId, from, to, undefined, viewer.partyIds);
   const qs = (extra: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
     p.set("unit", unit.unitId);

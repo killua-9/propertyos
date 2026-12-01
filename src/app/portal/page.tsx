@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { db } from "@/lib/db";
-import { unitBalance, unitStatement } from "@/lib/ledger";
+import { partyUnitBalance, unitStatement } from "@/lib/ledger";
 import { portalContext } from "@/lib/portal-data";
 import { isVisibleNotice, memberPropertyIds, ownerPropertyIds, payeeName } from "@/lib/portal-access";
 import { Badge, Card, Money, StatusBadge, fmtDate } from "@/components/ui";
@@ -17,7 +17,7 @@ export default async function PortalHome() {
   const [perUnit, workOrders, messages, meetings] = await Promise.all([
     Promise.all(
       units.map(async (u) => {
-        const [balance, stmt] = await Promise.all([unitBalance(u.unitId), unitStatement(u.unitId)]);
+        const [balance, stmt] = await Promise.all([partyUnitBalance(u.unitId, viewer.partyIds), unitStatement(u.unitId, undefined, undefined, undefined, viewer.partyIds)]);
         return { unit: u, balance, recent: stmt.rows.slice(-4).reverse() };
       }),
     ),

@@ -266,12 +266,25 @@ export async function currentDebtor(unitId: string, tx: Tx = db) {
   return own ? { party: own.party, lease: null } : null;
 }
 
-/** Statement lines for a unit with running balance. */
-export async function unitStatement(unitId: string, from?: Date, to?: Date, tx: Tx = db) {
-  const opening = from ? await unitBalance(unitId, new Date(from.getTime() - 1), tx) : 0;
+/**
+ * Statement lines for a unit with running balance.
+ * Pass `partyIds` to limit it to one debtor's lines (portal users must not see a previous
+ * owner's or tenant's history on the same unit).
+ */
+export async function unitStatement(unitId: string, from?: Date, to?: Date, tx: Tx = db, partyIds?: string[]) {
+  const partyFilter = partyIds ? { partyId: { in: partyIds } } : {};
+  let opening = 0;
+  if (from) {
+    const r = await tx.journalLine.aggregate({
+      _sum: { amountCents: true },
+      where: { unitId, ...partyFilter, account: { subtype: "DEBTORS" }, entry: { date: { lt: from } } },
+    });
+    opening = r._sum.amountCents ?? 0;
+  }
   const lines = await tx.journalLine.findMany({
     where: {
       unitId,
+      ...partyFilter,
       account: { subtype: "DEBTORS" },
       entry: { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } },
     },
@@ -293,4 +306,13 @@ export async function unitStatement(unitId: string, from?: Date, to?: Date, tx: 
     };
   });
   return { openingCents: opening, rows, closingCents: running };
+}
+
+/** What a specific debtor (party) owes on a unit. */
+export async function partyUnitBalance(unitId: string, partyIds: string[], tx: Tx = db) {
+  const r = await tx.journalLine.aggregate({
+    _sum: { amountCents: true },
+    where: { unitId, partyId: { in: partyIds }, account: { subtype: "DEBTORS" } },
+  });
+  return r._sum.amountCents ?? 0;
 }
