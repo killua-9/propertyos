@@ -38,7 +38,7 @@ export function Stat({ label, value, hint, tone }: { label: string; value: React
   return (
     <div className="rounded-xl border border-neutral-200 bg-white p-4 shadow-sm">
       <div className="text-xs font-medium uppercase tracking-wide text-neutral-500">{label}</div>
-      <div className={cn("mt-1 text-2xl font-semibold tabular", toneCls)}>{value}</div>
+      <div className={cn("mt-1 text-xl font-semibold tabular break-words sm:text-2xl", toneCls)}>{value}</div>
       {hint && <div className="mt-1 text-xs text-neutral-500">{hint}</div>}
     </div>
   );
