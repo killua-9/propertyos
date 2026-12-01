@@ -1,36 +1,79 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# PropertyOS
 
-## Getting Started
+Property management for Namibia: sectional title bodies corporate, HOAs and estates, and residential and commercial rentals. Everything runs on one double-entry ledger.
 
-First, run the development server:
+## Who uses it
+
+| User | Where | What they do |
+| --- | --- | --- |
+| Managing agents | `/app` | Billing, banking, invoices, maintenance, leases, meetings, compliance, messaging |
+| Trustees | `/portal/trustee` | Check live balances and arrears, approve supplier invoices (two signatures, Rules r25), follow compliance |
+| Owners and tenants | `/portal` | See statements and payment references, log maintenance, read documents, vote and give proxies |
+
+## Built for Namibian law
+
+- Sectional Titles Act 2 of 2009 and Sectional Titles Rules (GN 224/2014):
+  - levies split by participation quota
+  - AGM within 4 months of year-end, with 14 days' notice
+  - quorum tiers by scheme size
+  - owners in arrears can't vote, and the managing agent can't hold proxies
+  - two-trustee approval
+  - February year-end by default
+- Trust-account rules: per-property ledgers, monthly reconciliation and an audit trail, ready for the Property Practitioners Act 11 of 2024.
+- Amounts are in N$, held as integer cents.
+
+Have a Namibian lawyer confirm the legal references before go-live.
+
+## Stack
+
+- Next.js 15 (App Router, server actions), TypeScript, Tailwind CSS
+- PostgreSQL with Prisma 6
+- Vitest for unit tests
+
+Integrations are written as adapters. When no API keys are set, each one runs in log mode, so the app works fully without them.
+
+## Run locally
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env              # set DATABASE_URL and SESSION_SECRET
+npm install
+npx prisma migrate deploy
+npm run db:seed                   # demo agency in Windhoek
+npm run dev                       # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+The demo logins all use the password `demo1234`:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+- `agent@demo.na`: managing agent
+- `trustee@demo.na`: trustee and chairperson at Klein Windhoek Villas
+- `owner@demo.na`: owner of Unit 3
+- `tenant@demo.na`: tenant in Flat 2, Ludwigsdorf
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Hosted demo (Render, free)
 
-## Learn More
+`render.yaml` sets up a free web service and a free PostgreSQL database on Render. Open
+https://render.com/deploy?repo=https://github.com/killua-9/propertyos, sign in with GitHub and click **Deploy Blueprint**. On the first start the database is migrated and loaded with the demo data. Later restarts keep existing data.
 
-To learn more about Next.js, take a look at the following resources:
+Limits of the free plan:
+- The app sleeps after 15 minutes without visitors, and the first visit afterwards takes about a minute.
+- The free database expires after 30 days unless it's upgraded.
+- Uploaded documents are lost when the service restarts.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The AI copilot gives fixed answers until `ANTHROPIC_API_KEY` is set.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Checks
 
-## Deploy on Vercel
+```bash
+npm test            # unit tests (ledger, billing, matching, meetings...)
+npm run typecheck
+npm run lint
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+## Design rules
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- All money moves go through `postEntry` in `src/lib/ledger.ts`. Every entry must balance, and entries are immutable. To correct a mistake, reverse the entry.
+- Business logic lives in `src/lib`, and pages stay thin.
+- Every query is scoped to the viewer's organisation, or to the parties linked to their portal login.
+- Every change is written to the audit log.
+
+See the product plan for the roadmap and the integration strategy.

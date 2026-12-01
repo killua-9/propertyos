@@ -1,0 +1,30 @@
+# One-click demo on Render's free plan: a web service plus a free PostgreSQL database.
+# Deploy: https://render.com/deploy?repo=https://github.com/killua-9/propertyos
+services:
+  - type: web
+    name: propertyos
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    buildCommand: npm ci && npx prisma generate && npm run build
+    startCommand: npx prisma migrate deploy && npm run demo:seed && npm start
+    healthCheckPath: /login
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: propertyos-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: ANTHROPIC_API_KEY
+        sync: false
+
+databases:
+  - name: propertyos-db
+    plan: free
+    region: frankfurt
+    databaseName: propertyos
+    user: propertyos

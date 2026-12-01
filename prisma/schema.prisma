@@ -1,0 +1,666 @@
+// PropertyOS data model. Money is always integer cents (NAD) to avoid rounding errors.
+// The ledger is double-entry: every JournalEntry's lines sum to zero
+// (positive = debit, negative = credit).
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ---------- Tenancy and identity ----------
+
+model Organization {
+  id        String   @id @default(cuid())
+  name      String
+  country   String   @default("NA")
+  currency  String   @default("NAD")
+  vatNumber String?
+  email     String?
+  phone     String?
+  address   String?
+  createdAt DateTime @default(now())
+
+  memberships Membership[]
+  parties     Party[]
+  properties  Property[]
+  documents   Document[]
+  messages    Message[]
+  auditLogs   AuditLog[]
+}
+
+enum StaffRole {
+  AGENT_ADMIN
+  AGENT_STAFF
+  BOOKKEEPER
+}
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  phone        String?
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  lastLoginAt  DateTime?
+
+  memberships    Membership[]
+  parties        Party[]
+  approvals      InvoiceApproval[]
+  auditLogs      AuditLog[]
+  journalEntries JournalEntry[]
+}
+
+model Membership {
+  id     String       @id @default(cuid())
+  userId String
+  orgId  String
+  role   StaffRole    @default(AGENT_STAFF)
+  user   User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  org    Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, orgId])
+}
+
+enum PartyType {
+  PERSON
+  COMPANY
+}
+
+// A Party is any person or company the agency deals with:
+// owner, tenant, landlord, trustee, supplier/contractor. One party can hold several roles.
+model Party {
+  id                String    @id @default(cuid())
+  orgId             String
+  type              PartyType @default(PERSON)
+  name              String
+  email             String?
+  phone             String?
+  whatsapp          String?
+  idNumber          String?
+  vatNumber         String?
+  bankName          String?
+  bankAccount       String?
+  bankBranch        String?
+  isSupplier        Boolean   @default(false)
+  supplierCategory  String?
+  preferredLanguage String    @default("en")
+  userId            String? // linked login for portals
+  createdAt         DateTime  @default(now())
+
+  org                Organization        @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user               User?               @relation(fields: [userId], references: [id])
+  ownerships         Ownership[]
+  leases             Lease[]             @relation("LeaseTenant")
+  trusteeships       Trustee[]
+  landlordOf         Property[]          @relation("Landlord")
+  invoices           SupplierInvoice[]
+  workOrdersReported WorkOrder[]         @relation("ReportedBy")
+  workOrdersAssigned WorkOrder[]         @relation("Contractor")
+  journalLines       JournalLine[]
+  attendances        Attendance[]        @relation("Attendee")
+  proxiesHeld        Attendance[]        @relation("ProxyHolder")
+  messages           Message[]
+  applications       RentalApplication[]
+
+  @@index([orgId])
+}
+
+// ---------- Portfolio ----------
+
+enum PropertyKind {
+  SECTIONAL_TITLE // body corporate under Sectional Titles Act 2 of 2009
+  HOA // home owners' association / estate
+  RENTAL_RESIDENTIAL
+  RENTAL_COMMERCIAL
+}
+
+model Property {
+  id                    String       @id @default(cuid())
+  orgId                 String
+  kind                  PropertyKind
+  name                  String
+  code                  String // short code used in payment references, e.g. "KLN"
+  address               String?
+  town                  String       @default("Windhoek")
+  schemeNumber          String? // sectional title scheme / registration number
+  financialYearEndMonth Int          @default(2) // Rules r49: default year-end last day of February
+  arrearsInterestRateBp Int          @default(1500) // annual interest on arrears, basis points (trustees set, r29(6))
+  bankName              String?
+  bankAccount           String?
+  landlordPartyId       String? // rentals only
+  managementFeeBp       Int          @default(1000) // agent commission on rent collected, basis points
+  vatRegistered         Boolean      @default(false)
+  createdAt             DateTime     @default(now())
+
+  org              Organization          @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  landlord         Party?                @relation("Landlord", fields: [landlordPartyId], references: [id])
+  units            Unit[]
+  trustees         Trustee[]
+  accounts         LedgerAccount[]
+  journalEntries   JournalEntry[]
+  budgets          Budget[]
+  billingRuns      BillingRun[]
+  bankImports      BankStatementImport[]
+  bankTransactions BankTransaction[]
+  invoices         SupplierInvoice[]
+  workOrders       WorkOrder[]
+  complianceItems  ComplianceItem[]
+  meetings         Meeting[]
+  documents        Document[]
+  messages         Message[]
+  penalties        Penalty[]
+
+  @@unique([orgId, code])
+}
+
+model Unit {
+  id                 String @id @default(cuid())
+  propertyId         String
+  label              String // "Unit 12", "Erf 455", "Shop 3"
+  sectionNumber      Int?
+  participationQuota Float  @default(0) // percent, e.g. 4.2315 (sectional title / HOA)
+  sizeSqm            Float?
+  bedrooms           Int?
+  paymentReference   String @unique // unique reference used to auto-match bank payments
+  marketRentCents    Int?
+  status             String @default("OCCUPIED") // OCCUPIED, VACANT, LISTED
+
+  property         Property            @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  ownerships       Ownership[]
+  leases           Lease[]
+  journalLines     JournalLine[]
+  bankTransactions BankTransaction[]
+  workOrders       WorkOrder[]
+  attendances      Attendance[]
+  votes            Vote[]
+  penalties        Penalty[]
+  documents        Document[]
+  applications     RentalApplication[]
+
+  @@unique([propertyId, label])
+}
+
+model Ownership {
+  id             String    @id @default(cuid())
+  unitId         String
+  partyId        String
+  startDate      DateTime
+  endDate        DateTime?
+  transferStatus String? // e.g. "Transfer lodged", for units being sold
+  unit           Unit      @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  party          Party     @relation(fields: [partyId], references: [id])
+}
+
+model Trustee {
+  id         String    @id @default(cuid())
+  propertyId String
+  partyId    String
+  role       String    @default("TRUSTEE") // CHAIRPERSON, TRUSTEE
+  startDate  DateTime  @default(now())
+  endDate    DateTime?
+  property   Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  party      Party     @relation(fields: [partyId], references: [id])
+}
+
+enum LeaseStatus {
+  DRAFT
+  ACTIVE
+  NOTICE
+  ENDED
+}
+
+model Lease {
+  id            String      @id @default(cuid())
+  unitId        String
+  tenantPartyId String
+  startDate     DateTime
+  endDate       DateTime?
+  rentCents     Int
+  depositCents  Int         @default(0)
+  escalationBp  Int         @default(800) // annual escalation, basis points
+  dueDay        Int         @default(1)
+  status        LeaseStatus @default(ACTIVE)
+  signedAt      DateTime?
+  notes         String?
+  createdAt     DateTime    @default(now())
+
+  unit         Unit          @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  tenant       Party         @relation("LeaseTenant", fields: [tenantPartyId], references: [id])
+  inspections  Inspection[]
+  journalLines JournalLine[]
+}
+
+model Inspection {
+  id        String   @id @default(cuid())
+  leaseId   String
+  type      String // INGOING, OUTGOING, ROUTINE
+  date      DateTime
+  inspector String?
+  items     Json // [{room, item, condition, notes}]
+  notes     String?
+  lease     Lease    @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+}
+
+model RentalApplication {
+  id                 String   @id @default(cuid())
+  unitId             String
+  partyId            String
+  monthlyIncomeCents Int?
+  employer           String?
+  status             String   @default("RECEIVED") // RECEIVED, SCREENING, APPROVED, DECLINED
+  screeningNotes     String?
+  consentGiven       Boolean  @default(false)
+  createdAt          DateTime @default(now())
+  unit               Unit     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  party              Party    @relation(fields: [partyId], references: [id])
+}
+
+// ---------- Ledger ----------
+
+enum AccountType {
+  ASSET
+  LIABILITY
+  EQUITY
+  INCOME
+  EXPENSE
+}
+
+// System subtypes the code relies on. Each property gets one account per needed subtype.
+enum AccountSubtype {
+  BANK
+  RESERVE_BANK
+  DEBTORS // owners / tenants receivable; lines tagged with unitId + partyId
+  CREDITORS // suppliers payable; lines tagged with partyId
+  DEPOSITS_HELD // tenant deposits held in trust
+  LANDLORD_PAYABLE // rent collected owed to landlord
+  RESERVE_FUND // equity: reserve / maintenance fund
+  ACCUMULATED_FUND // equity: administrative fund
+  LEVY_INCOME
+  SPECIAL_LEVY_INCOME
+  RENT_INCOME
+  INTEREST_INCOME
+  PENALTY_INCOME
+  RECOVERY_INCOME // utilities etc. recovered from units
+  EXPENSE
+  MANAGEMENT_FEES
+  VAT_OUTPUT
+  VAT_INPUT
+  OTHER
+}
+
+model LedgerAccount {
+  id          String            @id @default(cuid())
+  propertyId  String
+  code        String
+  name        String
+  type        AccountType
+  subtype     AccountSubtype    @default(OTHER)
+  isSystem    Boolean           @default(false)
+  property    Property          @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  lines       JournalLine[]
+  budgetLines BudgetLine[]
+  invoices    SupplierInvoice[]
+
+  @@unique([propertyId, code])
+}
+
+enum JournalSource {
+  LEVY_RUN
+  RENT_RUN
+  PAYMENT
+  SUPPLIER_INVOICE
+  SUPPLIER_PAYMENT
+  INTEREST
+  PENALTY
+  DEPOSIT
+  LANDLORD_PAYOUT
+  MANUAL
+  REVERSAL
+  OPENING_BALANCE
+}
+
+model JournalEntry {
+  id           String        @id @default(cuid())
+  propertyId   String
+  date         DateTime
+  description  String
+  source       JournalSource
+  reference    String?
+  billingRunId String?
+  createdById  String?
+  reversesId   String?       @unique
+  createdAt    DateTime      @default(now())
+
+  property        Property         @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  lines           JournalLine[]
+  billingRun      BillingRun?      @relation(fields: [billingRunId], references: [id])
+  createdBy       User?            @relation(fields: [createdById], references: [id])
+  reverses        JournalEntry?    @relation("Reversal", fields: [reversesId], references: [id])
+  reversedBy      JournalEntry?    @relation("Reversal")
+  bankTransaction BankTransaction?
+  supplierInvoice SupplierInvoice? @relation("InvoiceEntry")
+  supplierPayment SupplierInvoice? @relation("PaymentEntry")
+  penalty         Penalty?
+
+  @@index([propertyId, date])
+}
+
+model JournalLine {
+  id          String  @id @default(cuid())
+  entryId     String
+  accountId   String
+  amountCents Int // + debit, - credit
+  unitId      String?
+  partyId     String?
+  leaseId     String?
+  memo        String?
+
+  entry   JournalEntry  @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account LedgerAccount @relation(fields: [accountId], references: [id])
+  unit    Unit?         @relation(fields: [unitId], references: [id])
+  party   Party?        @relation(fields: [partyId], references: [id])
+  lease   Lease?        @relation(fields: [leaseId], references: [id])
+
+  @@index([accountId])
+  @@index([unitId])
+}
+
+model Budget {
+  id         String       @id @default(cuid())
+  propertyId String
+  year       Int // financial year label (year in which it ends)
+  status     String       @default("DRAFT") // DRAFT, APPROVED (by AGM)
+  approvedAt DateTime?
+  property   Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  lines      BudgetLine[]
+
+  @@unique([propertyId, year])
+}
+
+model BudgetLine {
+  id          String        @id @default(cuid())
+  budgetId    String
+  accountId   String
+  annualCents Int
+  budget      Budget        @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  account     LedgerAccount @relation(fields: [accountId], references: [id])
+}
+
+model BillingRun {
+  id         String         @id @default(cuid())
+  propertyId String
+  kind       String // LEVY, SPECIAL_LEVY, RENT, INTEREST
+  period     String // "2026-12"
+  totalCents Int            @default(0)
+  createdAt  DateTime       @default(now())
+  property   Property       @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  entries    JournalEntry[]
+
+  @@unique([propertyId, kind, period])
+}
+
+// ---------- Banking ----------
+
+model BankStatementImport {
+  id           String            @id @default(cuid())
+  propertyId   String
+  fileName     String
+  format       String // CSV, OFX
+  importedAt   DateTime          @default(now())
+  lineCount    Int               @default(0)
+  property     Property          @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  transactions BankTransaction[]
+}
+
+model BankTransaction {
+  id             String               @id @default(cuid())
+  propertyId     String
+  importId       String?
+  date           DateTime
+  description    String
+  reference      String?
+  amountCents    Int // + money in, - money out
+  status         String               @default("UNMATCHED") // UNMATCHED, SUGGESTED, MATCHED, IGNORED
+  unitId         String?
+  confidence     Float?
+  journalEntryId String?              @unique
+  fingerprint    String // dedupe key
+  property       Property             @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  import         BankStatementImport? @relation(fields: [importId], references: [id], onDelete: SetNull)
+  unit           Unit?                @relation(fields: [unitId], references: [id])
+  journalEntry   JournalEntry?        @relation(fields: [journalEntryId], references: [id])
+
+  @@unique([propertyId, fingerprint])
+}
+
+// ---------- Payables ----------
+
+enum InvoiceStatus {
+  PENDING_APPROVAL
+  APPROVED
+  REJECTED
+  PAID
+}
+
+model SupplierInvoice {
+  id                String        @id @default(cuid())
+  propertyId        String
+  supplierPartyId   String
+  number            String
+  invoiceDate       DateTime
+  dueDate           DateTime?
+  amountCents       Int // incl. VAT
+  vatCents          Int           @default(0)
+  expenseAccountId  String
+  description       String?
+  status            InvoiceStatus @default(PENDING_APPROVAL)
+  approvalsRequired Int           @default(2) // Rules r25: two trustees
+  journalEntryId    String?       @unique
+  paymentEntryId    String?       @unique
+  workOrderId       String?
+  createdAt         DateTime      @default(now())
+
+  property       Property          @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  supplier       Party             @relation(fields: [supplierPartyId], references: [id])
+  expenseAccount LedgerAccount     @relation(fields: [expenseAccountId], references: [id])
+  journalEntry   JournalEntry?     @relation("InvoiceEntry", fields: [journalEntryId], references: [id])
+  paymentEntry   JournalEntry?     @relation("PaymentEntry", fields: [paymentEntryId], references: [id])
+  workOrder      WorkOrder?        @relation(fields: [workOrderId], references: [id])
+  approvals      InvoiceApproval[]
+}
+
+model InvoiceApproval {
+  id        String          @id @default(cuid())
+  invoiceId String
+  userId    String
+  decision  String // APPROVE, REJECT
+  comment   String?
+  createdAt DateTime        @default(now())
+  invoice   SupplierInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  user      User            @relation(fields: [userId], references: [id])
+
+  @@unique([invoiceId, userId])
+}
+
+// ---------- Operations ----------
+
+model WorkOrder {
+  id            String            @id @default(cuid())
+  propertyId    String
+  unitId        String?
+  title         String
+  description   String?
+  category      String            @default("GENERAL") // PLUMBING, ELECTRICAL, GARDEN, SECURITY, ROOF, PAINT, GENERAL
+  priority      String            @default("NORMAL") // LOW, NORMAL, HIGH, URGENT
+  status        String            @default("OPEN") // OPEN, QUOTING, APPROVED, IN_PROGRESS, DONE, CANCELLED
+  reportedById  String?
+  contractorId  String?
+  estimateCents Int?
+  createdAt     DateTime          @default(now())
+  completedAt   DateTime?
+  property      Property          @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  unit          Unit?             @relation(fields: [unitId], references: [id])
+  reportedBy    Party?            @relation("ReportedBy", fields: [reportedById], references: [id])
+  contractor    Party?            @relation("Contractor", fields: [contractorId], references: [id])
+  updates       WorkOrderUpdate[]
+  invoices      SupplierInvoice[]
+}
+
+model WorkOrderUpdate {
+  id          String    @id @default(cuid())
+  workOrderId String
+  author      String
+  body        String
+  createdAt   DateTime  @default(now())
+  workOrder   WorkOrder @relation(fields: [workOrderId], references: [id], onDelete: Cascade)
+}
+
+model Penalty {
+  id             String        @id @default(cuid())
+  propertyId     String
+  unitId         String
+  rule           String
+  description    String?
+  amountCents    Int           @default(0) // 0 = warning only
+  status         String        @default("ISSUED") // WARNING, ISSUED, BILLED, WITHDRAWN
+  issuedAt       DateTime      @default(now())
+  journalEntryId String?       @unique
+  property       Property      @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  unit           Unit          @relation(fields: [unitId], references: [id])
+  journalEntry   JournalEntry? @relation(fields: [journalEntryId], references: [id])
+}
+
+model ComplianceItem {
+  id          String    @id @default(cuid())
+  propertyId  String
+  code        String // template code, e.g. AGM_HELD
+  title       String
+  description String?
+  legalRef    String? // e.g. "Sectional Titles Rules r49"
+  dueDate     DateTime
+  status      String    @default("UPCOMING") // UPCOMING, DONE, OVERDUE, NOT_APPLICABLE
+  completedAt DateTime?
+  notes       String?
+  documentId  String?
+  property    Property  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  document    Document? @relation(fields: [documentId], references: [id])
+
+  @@unique([propertyId, code, dueDate])
+}
+
+// ---------- Meetings ----------
+
+model Meeting {
+  id                String       @id @default(cuid())
+  propertyId        String
+  type              String // AGM, SGM, TRUSTEE
+  title             String
+  scheduledAt       DateTime
+  location          String?
+  onlineUrl         String?
+  status            String       @default("DRAFT") // DRAFT, NOTICE_SENT, IN_PROGRESS, CLOSED
+  noticeSentAt      DateTime?
+  minutes           String?
+  minutesApprovedAt DateTime?
+  createdAt         DateTime     @default(now())
+  property          Property     @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  resolutions       Resolution[]
+  attendances       Attendance[]
+}
+
+model Resolution {
+  id          String  @id @default(cuid())
+  meetingId   String
+  order       Int
+  title       String
+  description String?
+  kind        String  @default("ORDINARY") // ORDINARY, SPECIAL, UNANIMOUS
+  status      String  @default("PENDING") // PENDING, OPEN, PASSED, FAILED
+  meeting     Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  votes       Vote[]
+}
+
+model Attendance {
+  id           String  @id @default(cuid())
+  meetingId    String
+  unitId       String
+  partyId      String // the owner
+  present      Boolean @default(false)
+  proxyPartyId String? // who holds this owner's proxy
+  meeting      Meeting @relation(fields: [meetingId], references: [id], onDelete: Cascade)
+  unit         Unit    @relation(fields: [unitId], references: [id])
+  party        Party   @relation("Attendee", fields: [partyId], references: [id])
+  proxy        Party?  @relation("ProxyHolder", fields: [proxyPartyId], references: [id])
+
+  @@unique([meetingId, unitId])
+}
+
+model Vote {
+  id           String     @id @default(cuid())
+  resolutionId String
+  unitId       String
+  choice       String // FOR, AGAINST, ABSTAIN
+  weight       Float // participation quota at time of vote
+  castAt       DateTime   @default(now())
+  resolution   Resolution @relation(fields: [resolutionId], references: [id], onDelete: Cascade)
+  unit         Unit       @relation(fields: [unitId], references: [id])
+
+  @@unique([resolutionId, unitId])
+}
+
+// ---------- Documents, comms, audit ----------
+
+model Document {
+  id              String           @id @default(cuid())
+  orgId           String
+  propertyId      String?
+  unitId          String?
+  name            String
+  category        String           @default("GENERAL") // RULES, MINUTES, FINANCIALS, INSURANCE, LEASE, INVOICE, GENERAL
+  mimeType        String?
+  storageKey      String // path in object storage
+  sizeBytes       Int?
+  visibleToOwners Boolean          @default(false)
+  uploadedAt      DateTime         @default(now())
+  org             Organization     @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  property        Property?        @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  unit            Unit?            @relation(fields: [unitId], references: [id])
+  complianceItems ComplianceItem[]
+}
+
+model Message {
+  id         String       @id @default(cuid())
+  orgId      String
+  propertyId String?
+  partyId    String?
+  channel    String // EMAIL, SMS, WHATSAPP
+  to         String
+  subject    String?
+  body       String
+  status     String       @default("QUEUED") // QUEUED, SENT, FAILED
+  error      String?
+  createdAt  DateTime     @default(now())
+  sentAt     DateTime?
+  org        Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  property   Property?    @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  party      Party?       @relation(fields: [partyId], references: [id])
+}
+
+model AuditLog {
+  id        String       @id @default(cuid())
+  orgId     String
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  data      Json?
+  createdAt DateTime     @default(now())
+  org       Organization @relation(fields: [orgId], references: [id], onDelete: Cascade)
+  user      User?        @relation(fields: [userId], references: [id])
+
+  @@index([orgId, createdAt])
+}
