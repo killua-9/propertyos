@@ -15,7 +15,7 @@ function periodDate(period: string, day = 1) {
 
 function monthEnd(period: string) {
   const [y, m] = period.split("-").map(Number);
-  return new Date(Date.UTC(y, m, 0, 12, 0, 0)); // noon UTC so it shows as month-end in Windhoek time
+  return new Date(Date.UTC(y, m, 0, 23, 59, 59));
 }
 
 /** Financial-year label (year it ends) for a date, given the year-end month. */
@@ -229,7 +229,7 @@ export async function runInterest(propertyId: string, period: string, userId?: s
       await postEntry(
         {
           propertyId,
-          date: end,
+          date: new Date(end.getTime() - 12 * 3600_000), // noon on the last day, so it shows as month-end in Windhoek time
           description: `Interest on arrears ${period}`,
           source: "INTEREST",
           reference: u.paymentReference,
